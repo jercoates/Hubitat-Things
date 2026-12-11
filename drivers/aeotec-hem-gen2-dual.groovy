@@ -1,6 +1,6 @@
 /**
  *  Aeotec Home Energy Meter Gen2 (DSB28) - Dual Clamp
- *  Version 1.1.0 (2026-11-22)
+ *  Version 1.1.1 (2026-11-25)
  *
  *  Reports whole-meter power/energy plus each leg (clamp 1 / clamp 2) separately.
  *  Optional child devices per leg (Generic Component Energy Meter) for dashboards / RM.
@@ -185,6 +185,10 @@ void zwaveEvent(hubitat.zwave.commands.meterv3.MeterReport cmd, Integer ep = 0) 
     BigDecimal val = cmd.scaledMeterValue as BigDecimal
     switch (cmd.scale as Integer) {
         case 0: // kWh
+            if (val < 0) {
+                if (logEnable) log.debug "discarding bogus energy ${val} kWh (ep ${ep})"
+                return
+            }
             emit(ep, "energy", val.setScale(3, BigDecimal.ROUND_HALF_UP), "kWh")
             trackEnergy(ep, val)
             break
@@ -234,6 +238,8 @@ private BigDecimal r3(v) { bd(v).setScale(3, BigDecimal.ROUND_HALF_UP) }
 
 // Accumulates per-report deltas so meter counter resets and Gen2 garbage values don't wreck totals
 private void trackEnergy(Integer ep, BigDecimal val) {
+    if (val < 0) return                                 // never baseline on a negative reading
+    checkRollover()                                     // close out day/month first if midnight was missed
     String k = "ep${ep}"
     Map last = state.eLast ?: [:]
     Map skip = state.eSkip ?: [:]
@@ -248,7 +254,7 @@ private void trackEnergy(Integer ep, BigDecimal val) {
         if (val >= prev) {
             delta = val - prev
             if (delta > 50) accept = false              // implausible jump
-        } else if (val < 1) {
+        } else if (val >= 0 && val < 1) {
             delta = val                                 // genuine counter reset
         } else {
             accept = false                              // implausible drop
@@ -277,25 +283,44 @@ private void trackEnergy(Integer ep, BigDecimal val) {
     sendEvent(name: "energy${sfx(ep)}ThisMonth", value: r3(mon[k]), unit: "kWh")
 }
 
+// Scheduled at 00:00:05. Also a safety net: checkRollover() runs on every kWh report,
+// so a missed midnight job (hub down/rebooting) still closes out the old day/month.
 void rollDay() {
+    checkRollover()
+}
+
+// Compares the stored period (local date / month) with now and rolls if it changed.
+private void checkRollover() {
+    String today = new Date(now()).format("yyyy-MM-dd", location.timeZone)
+    String month = today.substring(0, 7)
+    if (state.eDate == null) {                          // first run (or upgrade): adopt current period
+        state.eDate = today; state.eMon = month
+        return
+    }
+    if (state.eDate == today) return
+
+    boolean newMonth = state.eMon != month
     Map day = state.eDay ?: [:]
     Map mon = state.eMonth ?: [:]
-    boolean newMonth = new Date().format("d", location.timeZone) == "1"
-
     [0, 1, 2].each { ep ->
         String k = "ep${ep}"
-        if (day[k] == null) return
-        sendEvent(name: "energy${sfx(ep)}Yesterday", value: r3(day[k]), unit: "kWh", isStateChange: true)
-        day[k] = 0
-        sendEvent(name: "energy${sfx(ep)}Today", value: 0, unit: "kWh")
-        if (newMonth) {
-            sendEvent(name: "energy${sfx(ep)}LastMonth", value: r3(mon[k] ?: 0), unit: "kWh", isStateChange: true)
+        if (day[k] != null) {
+            sendEvent(name: "energy${sfx(ep)}Yesterday", value: r3(day[k]), unit: "kWh", isStateChange: true)
+            day[k] = 0
+            sendEvent(name: "energy${sfx(ep)}Today", value: 0, unit: "kWh")
+        }
+        if (newMonth && mon[k] != null) {
+            sendEvent(name: "energy${sfx(ep)}LastMonth", value: r3(mon[k]), unit: "kWh", isStateChange: true)
             mon[k] = 0
             sendEvent(name: "energy${sfx(ep)}ThisMonth", value: 0, unit: "kWh")
         }
     }
+    if (logEnable && state.eDate != new Date(now() - 86400000L).format("yyyy-MM-dd", location.timeZone)) {
+        log.debug "rollover from ${state.eDate} (more than one day ago - Yesterday holds that last tracked day)"
+    }
     state.eDay = day; state.eMonth = mon
-    if (txtEnable) log.info "${device.displayName} daily rollup done${newMonth ? ' (new month)' : ''}"
+    state.eDate = today; state.eMon = month
+    if (txtEnable) log.info "${device.displayName} rollup done${newMonth ? ' (new month)' : ''}"
 }
 
 // ---------------- helpers ----------------
