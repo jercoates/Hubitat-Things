@@ -189,3 +189,31 @@ A standard command the remote has no code for logs a warning and does nothing.
 - **1.1.1** (2026-11-25): the app never deletes sensor devices by itself. Unticking a sensor in Choose sensors only stops managing it; to delete one, use Remove device on its device page.
 - **1.1.0** (2026-11-25): eMotion Pro support with a Model picker per sensor; `model` and `parts` attributes. Save and connect / Save sensors buttons, so setup goes forward without pressing Done and coming back in. Unique MQTT client id per hub. Zones drawn after the sensor connected now show up.
 - **1.0.0** (2026-11-24): initial version. App, MQTT Listener, eMotion Ultra and IR Remote.
+
+# LinknLink Remote Import (standalone, UNTESTED)
+
+> **Untested.** This is a small separate package for people who only want their LinknLink phone-app remotes in Hubitat, for example with an **eRemote** (LinknLink's IR universal remote). The same idea is verified on an eMotion Ultra in the full LinknLink package above, but the eRemote's messages are assumed to match and have **not** been tried. It is not in `repository.json` (the Package Manager search list) until someone confirms it works.
+>
+> Already using the full LinknLink package? Use its **Import remotes from the LinknLink phone app** page instead. Don't install both on the same broker unless you want two connections.
+
+| File | Type | What it does |
+|---|---|---|
+| `apps/linknlink-remote-import.groovy` | App | Broker settings and the import page |
+| `drivers/linknlink-remote-listener.groovy` | Driver | The MQTT connection; remembers the remotes it hears about. The app creates it. |
+| `drivers/linknlink-app-remote.groovy` | Driver | One device per imported remote: every button is a command |
+
+## Install (try it before it's listed)
+Hubitat Package Manager → Install → **From a URL** → `https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-linknlink-remotes.json`. Or add the two drivers and the app by hand.
+
+## Use
+1. In the LinknLink phone app: device → ⋯ → **MQTT Connection**, enter your broker, check it says Connected.
+2. Make the remote in the phone app the **Home Assistant** way (the phone app asks how the remote will be used).
+3. Hubitat: Apps → Add User App → **LinknLink Remote Import**. Enter the broker, press **Save and connect**, reopen after a few seconds (the listener line should say connected).
+4. If the remote isn't listed under *Import remotes*: do the **MQTT reset**: phone app → device → ⋯ → MQTT Connection → **Save** without changing anything → check Connected. The device announces its remotes again. Reopen the Hubitat page.
+5. Tick the remotes, press **Import / update the ticked remotes**. Each becomes a Hubitat device; every button is a command, and `push(n)` / Button tiles work.
+
+## If it doesn't work (please report)
+On the **LinknLink Remote Listener** device, turn on **Log every LinknLink announcement**, press **Disconnect** then **Connect** (it only reads everything after it reconnects), do the MQTT reset in the phone app, and send the `ANNOUNCE` lines from Logs (remove your broker password if it appears). It switches itself off after 30 minutes.
+
+## Changelog
+- **0.1.0** (2026-12-11): first standalone version. Untested on an eRemote.

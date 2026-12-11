@@ -1,0 +1,36 @@
+{
+  "packageName": "LinknLink Remote Import (UNTESTED)",
+  "author": "Jeremy Coates (jercoates)",
+  "version": "0.1.0",
+  "minimumHEVersion": "2.3.0",
+  "dateReleased": "2026-12-11",
+  "documentationLink": "https://github.com/jercoates/Hubitat-Things#linknlink-remote-import-standalone-untested",
+  "releaseNotes": "0.1.0 - UNTESTED standalone: copies remotes built in the LinknLink phone app (eMotion Ultra/Pro, eRemote) into Hubitat. Only the import - no sensors, no code database. Verified on an eMotion Ultra only through the full LinknLink package; eRemote untested.",
+  "apps": [
+    {
+      "id": "2192bcde-3a6a-40ca-9633-094e02f70414",
+      "name": "LinknLink Remote Import",
+      "namespace": "jercoates",
+      "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/apps/linknlink-remote-import.groovy",
+      "required": true,
+      "oauth": false,
+      "primary": true
+    }
+  ],
+  "drivers": [
+    {
+      "id": "7cd332d2-924f-44a3-a07b-944d05d2b801",
+      "name": "LinknLink Remote Listener",
+      "namespace": "jercoates",
+      "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/drivers/linknlink-remote-listener.groovy",
+      "required": true
+    },
+    {
+      "id": "49b2e648-6919-448b-b192-0589b3654247",
+      "name": "LinknLink App Remote",
+      "namespace": "jercoates",
+      "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/drivers/linknlink-app-remote.groovy",
+      "required": true
+    }
+  ]
+}
