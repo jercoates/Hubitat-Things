@@ -24,7 +24,7 @@ Owner has no formal programming background and verifies behaviorally on real har
 ## Design decisions (keep unless there's a real bug)
 - Rollups accumulate **deltas between reports** rather than diffing the meter's cumulative counter, so meter resets and Reset Energy don't corrupt totals.
 - Delta sanity: reject jump > 50 kWh or a drop to anything other than < 1 kWh (true reset). After 3 consecutive rejects, accept the new value as baseline with zero delta (prevents getting stuck forever).
-- `refresh()` at 23:59:00 to capture end-of-day reading; `rollDay()` at 00:00:05. Month rolls when local day-of-month == 1 at that time.
+- `refresh()` at 23:59:00 to capture end-of-day reading; `rollDay()` at 00:00:05. Rollover compares stored `state.eDate` (yyyy-MM-dd) / `state.eMon` (yyyy-MM) to the local date, and also runs on every kWh report, so a missed midnight job still rolls. Negative kWh readings are dropped before display or tracking.
 - `updated()` calls `unschedule()` first — intentionally clears jobs left over from the previously-used viertaxa Gen5 driver.
 - Optional child devices use built-in `Generic Component Energy Meter`; component callbacks `componentRefresh` / `componentResetEnergy` implemented.
 

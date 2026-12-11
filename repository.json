@@ -1,0 +1,18 @@
+{
+  "author": "Jeremy Coates",
+  "gitHubUrl": "https://github.com/jercoates/Hubitat-Things",
+  "packages": [
+    {
+      "name": "LinknLink eMotion Ultra/Pro + IR Remotes",
+      "category": "Integrations",
+      "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-linknlink.json",
+      "description": "Local MQTT presence/zone sensors and local UDP IR remote control for LinknLink eMotion Ultra and Pro."
+    },
+    {
+      "name": "Aeotec HEM Gen2 Dual Clamp",
+      "category": "Utility",
+      "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-aeotec.json",
+      "description": "Per-leg wattage, kWh, and daily/monthly energy rollups for the Aeotec Home Energy Meter Gen2 (DSB28)."
+    }
+  ]
+}

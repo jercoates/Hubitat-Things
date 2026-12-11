@@ -54,6 +54,7 @@ Recommended: Device Info → **Event history size** ≈ 400 so a full year of da
 - Rollups count the change between readings, so meter resets don't corrupt totals. The day rolls at 00:00:05, the month on the 1st.
 
 ## Changelog
+- **1.1.1** (2026-11-25): negative kWh readings are ignored, so they can no longer inflate totals. Day/month rollover now checks the date on every report, so a missed midnight job (hub down) no longer merges two days or months.
 - **1.1.0** (2026-11-22): daily/monthly kWh rollups, Reset Energy clears rollups, `updated()` clears stale scheduled jobs.
 - **1.0.0** (2026-11-22): initial version with per-leg W/kWh, configurable report groups, spike filter and optional child devices.
 
@@ -73,13 +74,13 @@ Structure follows Albert Mulder's InvisOutlet Device Service ([almulder/Hubitat-
 
 | File | Type | What it does |
 |---|---|---|
-| `apps/linknlink-device-service.groovy` | App | Broker settings, picks which Ultras become devices, and the **Add a remote** wizard |
+| `apps/linknlink-device-service.groovy` | App | Broker settings, picks which eMotion sensors (Ultra/Pro) become devices, and the **Add a remote** wizard |
 | `drivers/linknlink-mqtt-listener.groovy` | Driver | The one MQTT connection to the broker. The app creates it automatically. |
 | `drivers/linknlink-emotion-ultra.groovy` | Driver | One device per eMotion Ultra: sensors, settings and the IR blaster |
 | `drivers/linknlink-ir-remote.groovy` | Driver | One device per IR remote: every button is a command |
 
 ## What you need
-- An MQTT broker the Ultra publishes to. In the LinknLink app, turn on the Ultra's MQTT/Home Assistant option and point it at the broker.
+- An MQTT broker the sensor publishes to. In the LinknLink app: device → ⋯ → **MQTT Connection**, enter the broker, and check it says Connected.
 - For IR: the Ultra must be **unlocked** in the LinknLink app (device settings → unlock / local control), and it needs a fixed IP address (a DHCP reservation).
 - The Ultra and Hubitat must be able to reach each other on the network: MQTT to the broker, and UDP port 80 from Hubitat to the Ultra for IR.
 
@@ -88,7 +89,7 @@ Structure follows Albert Mulder's InvisOutlet Device Service ([almulder/Hubitat-
    - **Hubitat Package Manager:** Install → From a URL → `https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-linknlink.json`
    - **Manual:** add the 3 drivers (Drivers Code) and the app (Apps Code).
 2. Apps → Add User App → **LinknLink Device Service**.
-3. Enter the broker IP, port, username and password and press **Save and connect**. The Listener line under it should say connected.
+3. Enter the broker IP, port, username and password and press **Save and connect**. Reopen the page after a few seconds: the Listener line should say connected. (On a brand-new install the page may ask you to press **Done** once first.)
    - Using Hubitat's built-in broker? The password is on Integrations → MQTT Export Integration.
 4. **Choose sensors:** tick your sensor(s), pick each one's **Model** (eMotion Ultra or eMotion Pro), type its IP address (needed for IR), and press **Save sensors**. A device is created for each one.
    - Ultras are found from their MQTT messages. If none is listed, wait a minute and open Choose sensors again, or restart the Ultra so it announces itself.
@@ -127,6 +128,24 @@ In the app: **➕ Add a remote**. It has 4 pages, and **Next** always goes forwa
 
 To change a remote later, open it from the app's main page. That opens the same button page, and Next updates the existing remote instead of making a new one.
 
+## Importing remotes you already made in the LinknLink phone app
+
+If you've already built a remote in the LinknLink phone app, you don't have to rebuild it: the eMotion announces it over MQTT and Hubitat can copy it. Hubitat only sends the button's **name** (for example `mute`); the eMotion keeps the IR codes and sends them itself, so there's nothing to test, learn or paste. The Hubitat remote uses the same driver as the database remotes, so on/off, volume, channel and `push(n)` work the same.
+
+**1. Make the remote in the phone app the "Home Assistant" way.** When you add a remote in the LinknLink phone app it asks how it will be used: for the app or for Home Assistant. Choose the **Home Assistant** option. The phone app then syncs the remote to the gateway (the eMotion), which publishes each button over MQTT. A remote made the "app only" way isn't announced, so Hubitat can't see it. Wait for the sync to finish before going on.
+
+**2. Make the eMotion announce its remotes.** The eMotion announces a remote only when it's created and each time it connects to the broker, and the broker doesn't keep the announcement. If you made the remote before the Hubitat app was running (or Hubitat didn't hear it), do an **MQTT reset**:
+1. In the LinknLink phone app open the eMotion → **⋯** → **MQTT Connection**.
+2. Press **Save** without changing anything, then reopen it and check it says **Connected**. The eMotion goes quiet for a few seconds, then announces its sensors and every remote again.
+
+(Renaming a remote in the phone app does **not** make it announce again. Power-cycling the eMotion also works.)
+
+**3. Import in Hubitat.** In the app: **Import remotes from the LinknLink phone app**, tick the remotes, press **Import / update the ticked remotes**. Each one becomes a device named after the phone-app remote (rename it freely). Pressing a button on it sends `home/<remote id>/press_command` with the button's name.
+
+To refresh a remote after you change its buttons in the phone app: press **Clear Catalog** on the MQTT Listener device, do the MQTT reset (step 2), then import again. The app never deletes imported remotes; to remove one, use Remove device.
+
+**If the list says "None heard yet":** check the Listener says connected, that the remote was made the Home Assistant way, and repeat the MQTT reset. Turning on **Log every LinknLink MQTT message** on the Listener (it turns itself off after 30 minutes) shows what the eMotion announces.
+
 ## IR Remote device
 
 **Using it:**
@@ -162,9 +181,11 @@ A standard command the remote has no code for logs a warning and does nothing.
 - The Test page shows at most 6 code groups per brand.
 - Flipper-IRDB browsing uses GitHub's API, which allows 60 requests an hour without login. Browsing many brands quickly can hit that limit for an hour.
 - The Ultra only publishes presence, zone and count changes, so a newly made device reads its current values from the Ultra's web page (needs the IP).
-- Remotes learned in the LinknLink phone app live in LinknLink's cloud and can't be imported. Use the database, teach the buttons, or paste codes.
+- Imported phone-app remotes (below) only work while the eMotion that holds them is online, and a button deleted in the phone app stays on the Hubitat remote until you clear the catalog and import again.
 
 ## Changelog
+- **1.2.0** (2026-12-11): **Import remotes from the LinknLink phone app.** Remotes you build in the phone app are announced by the eMotion over MQTT; open the app → *Import remotes from the LinknLink phone app*, tick them, and each becomes a Hubitat remote. A press sends only the button's name; the eMotion sends its own stored code. If a remote isn't listed, re-save the eMotion's *MQTT Connection* in the phone app so it announces again. The existing code-database way is unchanged. (Listener 1.0.3, app 1.2.0.)
+- **1.1.2** (2026-11-25): saving the app no longer reconnects MQTT unless the broker settings changed; Refresh respects the reconnect wait; editing a remote keeps its button numbers; a code file that keeps failing no longer blocks its brand; double-clicking Next can't make two remotes; `parts` fills in on older devices; a remote's switch no longer changes when the send failed, so it can be retried.
 - **1.1.1** (2026-11-25): the app never deletes sensor devices by itself. Unticking a sensor in Choose sensors only stops managing it; to delete one, use Remove device on its device page.
 - **1.1.0** (2026-11-25): eMotion Pro support with a Model picker per sensor; `model` and `parts` attributes. Save and connect / Save sensors buttons, so setup goes forward without pressing Done and coming back in. Unique MQTT client id per hub. Zones drawn after the sensor connected now show up.
 - **1.0.0** (2026-11-24): initial version. App, MQTT Listener, eMotion Ultra and IR Remote.
