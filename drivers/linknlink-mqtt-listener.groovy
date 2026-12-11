@@ -6,6 +6,12 @@
  *  catalog of the LinknLink units it hears about (from their Home Assistant discovery messages),
  *  and hands every LinknLink message to the app, which routes it to the right device.
  *
+ *  1.0.3 - 2026-12-11 - Learns the remotes built in the LinknLink phone app (they announce each button as a
+ *          Home Assistant "button" entity). getRemoteCatalog() lists them for the app; they are kept
+ *          out of the sensor list. Clear Catalog also forgets them.
+ *  1.0.2 - 2026-11-25 - Saving the app no longer drops and re-opens the connection unless the broker
+ *          settings changed. Refresh respects the reconnect backoff; connect errors logged at most
+ *          once per 10 minutes.
  *  1.0.1 - 2026-11-25 - MQTT client id includes a random per-install part, so two hubs on one broker
  *          don't knock each other off. Backoff only resets after 5 min connected; other publishers
  *          under home/ are ignored.
@@ -17,7 +23,7 @@ import groovy.json.JsonSlurper
 import groovy.transform.Field
 import java.util.concurrent.ConcurrentHashMap
 
-def driverVersion() { "1.0.1" }
+def driverVersion() { "1.0.3" }
 
 @Field static ConcurrentHashMap<String, Long> lastMsgTs = new ConcurrentHashMap<String, Long>()
 // The Ultra re-sends every value every 20-40 s. Only changed values go to the app (each call wakes
@@ -30,6 +36,7 @@ def driverVersion() { "1.0.1" }
 @Field static final int RECONNECT_MAX_SECS = 600
 @Field static final long STALE_MS = 15L * 60L * 1000L          // no traffic for 15 min => reconnect
 @Field static final long STABLE_MS = 5L * 60L * 1000L          // connected this long => reset the backoff
+@Field static ConcurrentHashMap<String, Long> connErrAt = new ConcurrentHashMap<String, Long>()
 @Field static ConcurrentHashMap<String, Boolean> staleWarned = new ConcurrentHashMap<String, Boolean>()
 
 metadata {
@@ -77,14 +84,26 @@ def logsOff() {
     device.updateSetting("rawEnable", [value: "false", type: "bool"])
 }
 
-def refresh() { if (!interfaces.mqtt.isConnected()) connect() }
+// Only reconnects when down and no backed-off retry is pending, so rules/dashboards calling Refresh
+// while the broker is offline can't hammer it or the log
+def refresh() {
+    if (interfaces.mqtt.isConnected()) return
+    Long next = state.nextReconnectAt as Long
+    if (next && now() < next) return
+    connect()
+}
 
 // Called by the app. The password is NOT kept here - it's read from the app at connect time.
+// Reconnects only when the broker settings changed (or it isn't connected) - pressing Save in the app
+// must not drop a working connection.
 def configure(Map cfg) {
+    boolean changed = state.broker != cfg.broker || state.username != cfg.username || state.pwSig != cfg.pwSig
     state.broker = cfg.broker
     state.username = cfg.username
-    logDebug "configured: broker=${state.broker} user=${state.username}"
-    initialize()
+    state.pwSig = cfg.pwSig
+    logDebug "configured: broker=${state.broker} user=${state.username} changed=${changed}"
+    runEvery1Minute("watchdog")
+    if (changed || !interfaces.mqtt.isConnected()) initialize()
 }
 
 // The app calls this after adding devices: the next copy of every value is passed on again
@@ -95,6 +114,7 @@ def resendAll() {
 
 def clearCatalog() {
     state.catalog = [:]
+    state.remotes = [:]
     String p = "${device.id}|".toString()
     knownUnits.keySet().findAll { it.startsWith(p) }.each { knownUnits.remove(it) }   // so units are re-found from their data
     sendEvent(name: "unitsSeen", value: 0)
@@ -102,6 +122,10 @@ def clearCatalog() {
 
 // Units seen in discovery messages: [mac: [name:, model:, manufacturer:, lastSeen:]]
 Map getCatalog() { (state.catalog ?: [:]) as Map }
+
+// Remotes built in the LinknLink phone app: [remoteId: [name:, model:, buttons: [buttonName: payload], lastSeen:]]
+// The Ultra announces them once (not retained), so they are remembered here.
+Map getRemoteCatalog() { (state.remotes ?: [:]) as Map }
 
 /* ================================ MQTT ================================= */
 
@@ -121,7 +145,9 @@ def connect() {
         interfaces.mqtt.connect(state.broker, clientId, state.username ?: null, pw ?: null, cleanSession: true, keepAlive: 60)
         runInMillis(1500, "subscribeTopics")
     } catch (e) {
-        log.error "${device.displayName}: MQTT connect failed: ${e.message}"
+        Long last = connErrAt.get(device.id as String)
+        if (!last || now() - last > 600000L) { connErrAt.put(device.id as String, now()); log.error "${device.displayName}: MQTT connect failed: ${e.message}" }
+        else logDebug "MQTT connect failed: ${e.message}"
         setStatus("disconnected")
         scheduleReconnect()
     }
@@ -218,12 +244,17 @@ def parse(String description) {
     lastMsgTs[device.id as String] = now()
     staleWarned.remove(device.id as String)
 
-    if (topic.startsWith("homeassistant/")) { handleDiscovery(topic, payload); return }
+    if (topic.startsWith("homeassistant/")) {
+        if (rawEnable && payload?.contains("LinknLink")) log.debug "${device.displayName} RAW-DISC ${topic} ${payload}"
+        handleDiscovery(topic, payload); return
+    }
     if (!topic.startsWith("home/")) return
     def mm = (topic =~ /^home\/(?:config\/)?([0-9a-f]{12})/)
     String mac = mm.find() ? mm.group(1) : null
     if (!mac) return                // something else publishing under home/ - not ours, don't track it
     if (rawEnable) log.debug "${device.displayName} RAW ${topic} ${payload}"
+    String rid = topic.tokenize("/").size() > 1 ? topic.tokenize("/")[1] : null
+    if (rid && ((state.remotes ?: [:]) as Map).containsKey(rid)) return     // an app-built remote's button status, not a sensor
     String key = "${device.id}|${topic}".toString()
     String unit = "${device.id}|${mac}".toString()
     // Units only announce themselves (discovery) when they connect, so also learn them from their data
@@ -253,6 +284,7 @@ private void handleDiscovery(String topic, String payload) {
     try { cfg = new JsonSlurper().parseText(payload) as Map } catch (ignored) { return }
     Map dev = cfg?.device as Map
     if (!dev || dev.manufacturer != "LinknLink") return
+    if (topic.startsWith("homeassistant/button/")) { handleRemoteButton(cfg, dev); return }
     String mac = (dev.identifiers instanceof List && dev.identifiers) ? dev.identifiers[0]?.toString()?.toLowerCase()?.replaceAll(/[^0-9a-f]/, "") : null
     if (!mac || mac.length() < 12) return
     mac = mac.take(12)              // same 12-hex form the data topics and the app use
@@ -269,6 +301,32 @@ private void handleDiscovery(String topic, String payload) {
             log.info "${device.displayName}: found ${dev.name} (${dev.model})"
             sendEvent(name: "unitsSeen", value: catalog.size())
         }
+    }
+}
+
+// One button of a remote built in the LinknLink app. Pressing it = publish payload_press to command_topic.
+private void handleRemoteButton(Map cfg, Map dev) {
+    String ct = cfg.command_topic?.toString()
+    String pp = cfg.payload_press?.toString()
+    String rid = (dev.identifiers instanceof List && dev.identifiers) ? dev.identifiers[0]?.toString() : null
+    if (!rid || !pp || ct != "home/${rid}/press_command") return
+    Map remotes = (state.remotes ?: [:]) as Map
+    Map r = (remotes[rid] ?: [:]) as Map
+    Map buttons = (r.buttons ?: [:]) as Map
+    boolean isNew = !remotes.containsKey(rid)
+    if (isNew || !buttons.containsKey(cfg.name?.toString() ?: pp) || r.name != dev.name) {
+        buttons[cfg.name?.toString() ?: pp] = pp
+        r.name = dev.name; r.model = dev.model; r.buttons = buttons; r.lastSeen = now()
+        remotes[rid] = r
+        state.remotes = remotes
+        if (isNew) log.info "${device.displayName}: found app remote ${dev.name}"
+    }
+    // it announced itself as a "unit" from its first data message, but it isn't a sensor
+    Map catalog = (state.catalog ?: [:]) as Map
+    String mac = rid.take(12)
+    if (catalog.containsKey(mac) && !((catalog[mac] as Map).model ?: "").toString().startsWith("eMotion")) {
+        catalog.remove(mac); state.catalog = catalog
+        sendEvent(name: "unitsSeen", value: catalog.size())
     }
 }
 

@@ -22,6 +22,13 @@
  *  1.1.0 - 2026-11-25 - "Save and connect" button for the broker and "Save sensors" button, so setup
  *                       goes forward without pressing Done and coming back in. Model picker per sensor
  *                       (eMotion Ultra / eMotion Pro); only models with IR are offered as IR blasters.
+ *  1.2.0 - 2026-12-11 - "Import remotes from the LinknLink phone app": remotes built in the app (which the
+ *                       eMotion announces over MQTT) become Hubitat remotes; a press sends the button's name
+ *                       and the eMotion sends its own stored code. The code-database way is unchanged.
+ *  1.1.2 - 2026-11-25 - Saving no longer reconnects MQTT unless the broker settings changed. A code file
+ *                       that keeps failing to download no longer blocks its brand. Double-clicking Next
+ *                       can't make two remotes. "Show Info" maps to showInfo. Unused logging switch removed.
+ *                       sendIr reports failure so remotes don't update their switch after a failed send.
  *  1.1.1 - 2026-11-25 - The app never deletes sensor devices by itself (unticking only stops managing it).
  *  1.0.0 - 2026-11-24 - Initial version.
  */
@@ -29,7 +36,7 @@
 import groovy.transform.Field
 import java.util.concurrent.ConcurrentHashMap
 
-def appVersion() { "1.1.1" }
+def appVersion() { "1.2.0" }
 
 @Field static final String NS = "jercoates"
 @Field static final String IRDB_RAW = "https://raw.githubusercontent.com/probonopd/irdb/master/codes/"
@@ -105,6 +112,7 @@ preferences {
     page(name: "arButtonsPage")
     page(name: "arNamePage")
     page(name: "arDonePage")
+    page(name: "importPage")
 }
 
 /* ================================ Pages ================================ */
@@ -131,13 +139,17 @@ def mainPage() {
             if (!getBlasters()) paragraph "Add an eMotion sensor with IR first (Ultra or Pro) - its IR blaster sends the remote's codes."
             else href "arWhatPage", title: "➕ Add a remote", description: "4 short steps", params: [fresh: "${now()}".toString()]
             getRemotes().each { cd ->
-                href "arButtonsPage", title: "${cd.displayName} (${cd.currentValue('numberOfButtons') ?: 0} buttons)",
-                     description: "Test, add or leave out buttons", params: [recheck: "${cd.deviceNetworkId}|${now()}".toString()]
+                if (isImported(cd)) {
+                    paragraph "${cd.displayName} (${cd.currentValue('numberOfButtons') ?: 0} buttons) - from the LinknLink app"
+                } else {
+                    href "arButtonsPage", title: "${cd.displayName} (${cd.currentValue('numberOfButtons') ?: 0} buttons)",
+                         description: "Test, add or leave out buttons", params: [recheck: "${cd.deviceNetworkId}|${now()}".toString()]
+                }
             }
             if (getRemotes()) paragraph "To delete a remote, open it from Devices and use Remove device."
         }
-        section("<b>Logging</b>") {
-            input "logEnable", "bool", title: "Debug logging (turns off after 30 minutes)", defaultValue: false
+        section("<b>Remotes from the LinknLink app</b>") {
+            href "importPage", title: "➕ Import remotes from the LinknLink phone app", description: "${getAppRemotes().size()} found"
         }
     }
 }
@@ -160,6 +172,58 @@ def devicesPage() {
             if (state.sensorsMsg) paragraph "<i>${state.sensorsMsg}</i>"
         }
     }
+}
+
+/* ------------------------- Import remotes made in the LinknLink app ------------------------- */
+
+def importPage() {
+    Map found = getAppRemotes()
+    Map opts = [:]
+    found.each { id, r -> opts[id] = "${r.name} (${(r.buttons ?: [:]).size()} buttons)" }
+    dynamicPage(name: "importPage", title: "Import remotes from the LinknLink app") {
+        section("") {
+            paragraph "Remotes you build in the LinknLink phone app are announced by the eMotion over MQTT, and the eMotion keeps their IR codes. " +
+                      "Hubitat only sends the button's name, so there is nothing to test or learn here."
+            if (!opts) paragraph "<b>None heard yet.</b> In the LinknLink app, add the remote (or open it and save it again) and wait a few seconds, then open this page again."
+            input "importIds", "enum", title: "Remotes to import (or update)", options: opts, multiple: true, required: false, submitOnChange: true
+            input "importNow", "button", title: "Import / update the ticked remotes"
+            if (state.importMsg) paragraph "<i>${state.importMsg}</i>"
+            paragraph "<small>A button you delete in the phone app stays on the Hubitat remote until you press Clear Catalog on the MQTT Listener device, re-save the remote in the phone app, and import again. Imported remotes are never deleted by the app.</small>"
+        }
+    }
+}
+
+Map getAppRemotes() { getListener()?.getRemoteCatalog() ?: [:] }
+
+boolean isImported(cd) { cd.deviceNetworkId?.startsWith("linknlink-appremote-") }
+
+private void importRemotes() {
+    Map found = getAppRemotes()
+    List ids = (settings.importIds ?: []) as List
+    if (!ids) { state.importMsg = "Tick at least one remote first."; return }
+    List done = []
+    ids.each { id ->
+        Map r = (found[id] ?: [:]) as Map
+        if (!r.buttons) return
+        Map raw = [:]
+        (r.buttons as Map).each { name, payload ->
+            String k = stdKey(name.toString()) ?: name.toString()
+            if (!raw.containsKey(k)) raw[k] = "${id}|${payload}".toString()      // "remoteId|buttonName": the app sends the name, the eMotion owns the code
+        }
+        Map ordered = [:]
+        STD_ORDER.each { k -> if (raw.containsKey(k)) ordered[k] = raw[k] }
+        raw.each { k, v -> if (!ordered.containsKey(k)) ordered[k] = v }
+        String dni = "linknlink-appremote-${id}".toString()
+        def cd = getChildDevice(dni)
+        if (!cd) {
+            try { cd = addChildDevice(NS, "LinknLink IR Remote", dni, [label: r.name?.toString() ?: "LinknLink remote", name: "LinknLink IR Remote"]) }
+            catch (e) { log.error "LinknLink: couldn't create the remote ${r.name}: ${e.message} (is the 'LinknLink IR Remote' driver installed?)"; return }
+        }
+        cd.setButtons(ordered, "app-import", "LinknLink app (${r.model ?: 'eMotion'})")
+        log.info "LinknLink: imported remote ${cd.displayName} (${ordered.size()} buttons)"
+        done << "${cd.displayName} (${ordered.size()} buttons)"
+    }
+    state.importMsg = done ? "Imported: ${done.join(', ')}." : "Couldn't import - see the app's log."
 }
 
 /* ------------------------- Add a remote: 1. What is it ------------------------- */
@@ -280,6 +344,7 @@ def arNamePage() {
     try { chosen = chosenButtons() } catch (e) { log.warn "LinknLink: ${e.message}" }
     String defName = state.arRecheck ? getChildDevice(state.arRecheck)?.displayName : [settings.arBrand, settings.arCategory ?: settings.arType].findAll { it }.join(" ").replace("_", " ") ?: "IR Remote"
     state.remove("arCreateMsg")
+    atomicState.arCreating = false
     dynamicPage(name: "arNamePage", title: "Add a remote - 4 of 4: Name it", nextPage: "arDonePage") {
         section("") {
             paragraph chosen ? "${chosen.size()} buttons: ${chosen.keySet().join(', ')}" :
@@ -291,9 +356,11 @@ def arNamePage() {
 }
 
 def arDonePage() {
-    if (!state.arCreateMsg && !atomicState.arCreating) {     // once per visit; a re-render or double click can't make a second remote
+    // once per visit: the guard stays set until page 4 is shown again, so a re-render or a double click
+    // (a second request arriving before this one's state is saved) can't make a second remote
+    if (!state.arCreateMsg && !atomicState.arCreating) {
         atomicState.arCreating = true
-        try { createRemote() } finally { atomicState.arCreating = false }
+        createRemote()
     }
     def cd = state.arRecheck ? getChildDevice(state.arRecheck) : null
     dynamicPage(name: "arDonePage", title: "Remote ready", nextPage: "mainPage") {
@@ -311,8 +378,14 @@ def arDonePage() {
 def appButtonHandler(String btn) {
     if (btn == "saveBroker") {
         if (!settings.brokerIp) { state.brokerMsg = "Enter the broker IP first."; return }
-        try { initialize() } catch (e) { log.error "LinknLink: save failed: ${e.message}" }
-        state.brokerMsg = getListener() ? "Saved - connecting now. Your sensors appear under Choose sensors within about a minute."                                         : "Couldn't create the MQTT Listener - press Done once to finish installing the app, then open it again."
+        String err = null
+        try { initialize() } catch (e) { err = e.message; log.error "LinknLink: save failed: ${e.message}" }
+        if (err) { state.brokerMsg = "Couldn't save: ${err}"; return }
+        state.brokerMsg = getListener() ? "Saved - connecting. Reopen this page in a few seconds to see the status; your sensors appear under Choose sensors within about a minute."                                         : "Couldn't create the MQTT Listener - press Done once to finish installing the app, then open it again."
+        return
+    }
+    if (btn == "importNow") {
+        try { importRemotes() } catch (e) { state.importMsg = "Couldn't import: ${e.message}" }
         return
     }
     if (btn == "saveSensors") {
@@ -355,6 +428,7 @@ def appButtonHandler(String btn) {
         state.arOwn = own
         state.arPasteMsg = "Added '${n}'."
         app.removeSetting("pasteCode")
+        app.removeSetting("learnName")
     }
     // ar_reload / learn_check just re-draw the page
 }
@@ -560,6 +634,11 @@ def codesetLoaded(resp, data) {
     boolean ok = false
     try { if (resp?.status == 200) { parsed = parseCodeset(f, resp.getData()?.toString() ?: ""); ok = true } } catch (ignored) { }
     if (ok) CACHE["cs_" + f] = parsed          // a failed download isn't cached, so "Check again" retries it
+    if (!ok) {                      // retried on "Check again"; after 2 failures treat it as empty so it can't block the brand
+        int fails = ((CACHE["fail_" + f] ?: 0) as int) + 1
+        CACHE["fail_" + f] = fails
+        if (fails >= 2) CACHE["cs_" + f] = []
+    }
     CACHE.remove("pend_" + f)
     startNextLoad()                 // one finished, start the next
 }
@@ -663,7 +742,7 @@ private static String stdKey(String name) {
     String exact = STD_ORDER.find { it.equalsIgnoreCase(name.trim()) }      // a driver command name typed as-is
     if (exact) return exact
     if (n == "INPUTSOURCE") return "input"
-    if (n == "SHOWINFO") return "info"
+    if (n == "SHOWINFO" || n == "SHOW INFO") return "info"
     def d = (n =~ /^(DIGIT |NUM |NUMBER |KEY |BTN )?([0-9])$/)
     if (d.matches()) return "digit${d[0][2]}"
     for (List p : STD_PATTERNS) { if (n ==~ p[1]) return p[0] }
@@ -871,13 +950,14 @@ def installed() { initialize() }
 
 def updated() {
     unsubscribe()
-    if (logEnable) runIn(1800, "logsOff")
+    unschedule("logsOff")
     initialize()
 }
 
 def initialize() {
     def l = ensureListener()
-    l?.configure([broker: "tcp://${settings.brokerIp}:${settings.brokerPort ?: 1883}", username: settings.brokerUser])
+    if (settings.brokerIp) l?.configure([broker: "tcp://${settings.brokerIp}:${settings.brokerPort ?: 1883}", username: settings.brokerUser,
+                                         pwSig: (settings.brokerPassword ?: "").hashCode().toString()])
     syncUltras()
     l?.resendAll()          // new devices get every current value on the Ultra's next publish
 }
@@ -886,7 +966,7 @@ def uninstalled() {
     getChildDevices().each { try { deleteChildDevice(it.deviceNetworkId) } catch (ignored) { } }
 }
 
-def logsOff() { app.updateSetting("logEnable", [type: "bool", value: false]) }
+def logsOff() { app.removeSetting("logEnable") }      // kept for schedules from 1.1.1 and earlier
 
 private String listenerDni() { "linknlink-mqtt-listener" }
 def getListener() { getChildDevice(listenerDni()) }
@@ -944,11 +1024,17 @@ boolean mqttPublish(String topic, String value) { getListener()?.publish(topic, 
 def refreshListener() { getListener()?.refresh() }
 
 def sendIr(String blasterDni, String hex, String label) {
+    if (hex?.contains("|")) {       // remote imported from the LinknLink app: "remoteId|buttonName" - the eMotion holds the code
+        String[] p = hex.split("\\|", 2)
+        boolean ok = mqttPublish("home/${p[0]}/press_command".toString(), p[1])
+        if (!ok) log.warn "LinknLink: couldn't send ${label} - the MQTT Listener isn't connected"
+        return ok
+    }
     def u = getChildDevice(blasterDni)
     if (!u) {                       // at most one error per 10 min, so a rule pressing it can't flood the log
         Long last = CACHE["blasterGone"] as Long
         if (!last || now() - last > 600000L) { CACHE["blasterGone"] = now(); log.error "LinknLink: the IR blaster for ${label} is gone - re-check the remote" }
-        return
+        return false
     }
-    u.sendIrCode(hex, label)
+    return u.sendIrCode(hex, label) != false       // null from an older eMotion driver counts as sent
 }

@@ -14,12 +14,15 @@
  *  - Switch on/off use discrete Power On/Off codes when the remote has them, otherwise Power toggle
  *    (then the switch state is a best guess).
  *
+ *  1.0.1 - 2026-11-25 - Editing a remote keeps each button's number (push(n) and button tiles keep
+ *          working); new buttons get the next free number. The switch only changes when the code was
+ *          handed to the blaster, so a failed send can be retried.
  *  1.0.0 - 2026-11-24 - Initial version.
  */
 
 import groovy.json.JsonOutput
 
-def driverVersion() { "1.0.0" }
+def driverVersion() { "1.0.1" }
 
 metadata {
     definition(name: "LinknLink IR Remote", namespace: "jercoates", author: "Jeremy Coates") {
@@ -76,12 +79,19 @@ def updated() { }
 def setButtons(Map buttons, String blasterDni, String blasterName = null) {
     state.buttons = buttons
     state.blaster = blasterDni
+    // keep existing numbers so push(n) rules and button tiles still press the same button after an edit
+    Map old = (state.numbered ?: [:]) as Map
     Map numbered = [:]
-    (buttons.keySet() as List).eachWithIndex { n, i -> numbered[(i + 1).toString()] = n }
+    old.each { num, n -> if (buttons.containsKey(n)) numbered[num.toString()] = n }
+    int next = (numbered.keySet().collect { it as int }.max() ?: 0) as int
+    (buttons.keySet() as List).each { n -> if (!numbered.containsValue(n)) numbered[(++next).toString()] = n }
+    Map sorted = [:]
+    (numbered.keySet().collect { it as int }.sort()).each { sorted[it.toString()] = numbered[it.toString()] }
+    numbered = sorted
     state.numbered = numbered
     sendEvent(name: "buttons", value: buttons.keySet().join(", "))
     sendEvent(name: "buttonMap", value: JsonOutput.toJson(numbered))
-    sendEvent(name: "numberOfButtons", value: buttons.size())
+    sendEvent(name: "numberOfButtons", value: (numbered.keySet().collect { it as int }.max() ?: 0))
     sendEvent(name: "blaster", value: blasterName ?: blasterDni)
     log.info "${device.displayName}: ${buttons.size()} buttons set"
 }
@@ -93,18 +103,22 @@ String getBlasterDni() { state.blaster }
 
 // With discrete codes on/off always send. With only a Power toggle, sending when the switch already
 // shows the wanted state would flip the device the wrong way, so that case does nothing.
+// The switch only changes when the code was actually handed to the blaster, so a failed send (blaster
+// removed, no IP) can be retried instead of being skipped as "already on".
 def on() {
-    if (has("on")) press("on")
-    else if (has("power")) { if (device.currentValue("switch") == "on") return; press("power") }
+    boolean sent
+    if (has("on")) sent = press("on")
+    else if (has("power")) { if (device.currentValue("switch") == "on") return; sent = press("power") }
     else { warnMissing("on"); return }
-    sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} was turned on")
+    if (sent) sendEvent(name: "switch", value: "on", descriptionText: "${device.displayName} was turned on")
 }
 
 def off() {
-    if (has("off")) press("off")
-    else if (has("power")) { if (device.currentValue("switch") == "off") return; press("power") }
+    boolean sent
+    if (has("off")) sent = press("off")
+    else if (has("power")) { if (device.currentValue("switch") == "off") return; sent = press("power") }
     else { warnMissing("off"); return }
-    sendEvent(name: "switch", value: "off", descriptionText: "${device.displayName} was turned off")
+    if (sent) sendEvent(name: "switch", value: "off", descriptionText: "${device.displayName} was turned off")
 }
 
 def power() {
@@ -112,8 +126,7 @@ def power() {
         if (device.currentValue("switch") == "on") off() else on()
         return
     }
-    press("power")
-    sendEvent(name: "switch", value: device.currentValue("switch") == "on" ? "off" : "on")
+    if (press("power")) sendEvent(name: "switch", value: device.currentValue("switch") == "on" ? "off" : "on")
 }
 
 def volumeUp()    { press("volumeUp") }
@@ -164,12 +177,15 @@ def push(buttonNumber) {
 
 private boolean has(String name) { state.buttons?.containsKey(name) }
 
-private void press(String name) {
+// true when the code was handed to the blaster
+private boolean press(String name) {
     String code = state.buttons?.get(name)
-    if (!code) { warnMissing(name); return }
-    parent?.sendIr(state.blaster, code, "${device.displayName} ${name}")
+    if (!code) { warnMissing(name); return false }
+    def r = parent?.sendIr(state.blaster, code, "${device.displayName} ${name}")
+    if (r == false) return false        // blaster gone / no IP / no IR - already logged (throttled) there
     sendEvent(name: "lastButton", value: name, isStateChange: true)
     if (txtEnable) log.info "${device.displayName}: ${name}"
+    return true
 }
 
 private void warnMissing(String name) {

@@ -13,6 +13,9 @@
  *  Ultra must be UNLOCKED in the LinknLink app (device settings -> lock off) for IR to work.
  *  sendIrCode / learnIr are here for testing; normal use is through the remote devices.
  *
+ *  1.1.1 - 2026-11-25 - "parts" fills in on devices made before 1.1.0; a repeated zone-availability
+ *          message (e.g. after a reconnect) can't flip a zone back to "not configured". sendIrCode
+ *          returns whether the code was accepted, so remotes don't mark a failed send as done.
  *  1.1.0 - 2026-11-25 - Works for the eMotion Pro too (model set in the app). "model" and "parts"
  *          attributes (parts = the sensors this unit has actually reported). IR commands do nothing on a
  *          model without IR. Zones drawn after the unit connected now show up when someone is in them.
@@ -27,7 +30,7 @@ import javax.crypto.spec.SecretKeySpec
 import javax.crypto.spec.IvParameterSpec
 import hubitat.helper.HexUtils
 
-def driverVersion() { "1.1.0" }
+def driverVersion() { "1.1.1" }
 
 @Field static ConcurrentHashMap<String, Long> lastUltraMsg = new ConcurrentHashMap<String, Long>()
 @Field static ConcurrentHashMap<String, List> irQueue = new ConcurrentHashMap<String, List>()
@@ -212,6 +215,9 @@ private void handleEntity(String entity, String kind, String payload) {
         def z = (entity =~ /^zone([1-4])$/)
         if (z.matches()) {
             String zn = "zone${z[0][1]}"
+            Map raw = (state.zoneRaw ?: [:]) as Map
+            if (raw[zn] == payload) return      // same message again (reconnect): don't undo a zone seen in use since
+            raw[zn] = payload; state.zoneRaw = raw
             Map avail = (state.zoneAvail ?: [:]) as Map
             boolean on = payload == "online"
             if (avail[zn] != on) { avail[zn] = on; state.zoneAvail = avail }
@@ -286,7 +292,7 @@ private void noteModule(String entity, String id) {
                  (entity in ["temp", "humidty", "humidity"]) ? "sht" : (entity == "lux") ? "opt" : null
     if (!mod) return
     Map mods = (state.modules ?: [:]) as Map
-    if (mods[mod] != id) {
+    if (mods[mod] != id || device.currentValue("parts") == null) {
         mods[mod] = id; state.modules = mods
         Map names = [radar: "radar", opt: "light", sht: "temperature/humidity"]
         setAttr("parts", ["radar", "opt", "sht"].findAll { mods.containsKey(it) }.collect { names[it] }.join(", "))
@@ -357,11 +363,12 @@ private void publishConfig(String key, String value) {
 /* ================================== IR ================================== */
 
 // Called by the app / remote devices. label is only for logging.
+// Returns true when the code was accepted and queued (IR has no "it worked" reply from the TV itself)
 def sendIrCode(String hex, String label = null) {
-    if (!irAllowed()) return
+    if (!irAllowed()) return false
     String h = hex?.replaceAll("[^0-9A-Fa-f]", "")
-    if (!h || h.length() % 2 || !h.toLowerCase().startsWith("26")) { log.error "${device.displayName}: not a valid IR code"; return }
-    queueIr([op: "send", hex: h, label: label ?: "IR code"])
+    if (!h || h.length() % 2 || !h.toLowerCase().startsWith("26")) { log.error "${device.displayName}: not a valid IR code"; return false }
+    return queueIr([op: "send", hex: h, label: label ?: "IR code"])
 }
 
 // Puts the Ultra in learning mode for LEARN_SECONDS. The result goes to learnStatus and to the app
@@ -389,8 +396,8 @@ private void learnFailed(String why) {
     try { parent?.irLearned(device.deviceNetworkId, null) } catch (ignored) { }
 }
 
-private void queueIr(Map item) {
-    if (!settings.deviceIp) { if (gate("${device.id}|noIp".toString(), IR_ERROR_LOG_MS)) log.error "${device.displayName}: set the Ultra's IP address in Preferences to use IR"; return }
+private boolean queueIr(Map item) {
+    if (!settings.deviceIp) { if (gate("${device.id}|noIp".toString(), IR_ERROR_LOG_MS)) log.error "${device.displayName}: set the Ultra's IP address in Preferences to use IR"; return false }
     String id = device.id as String
     List q = irQueue[id] ?: []
     item.tries = 0
@@ -398,6 +405,7 @@ private void queueIr(Map item) {
     q << item
     irQueue[id] = q
     if (!state.irAwait || (state.irAwaitAt && now() - (state.irAwaitAt as long) > 10000L)) irPump()
+    return true
 }
 
 def irResume() { irPump() }      // kept for schedules from older versions; irPump drops stale items
