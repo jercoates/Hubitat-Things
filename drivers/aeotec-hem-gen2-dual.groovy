@@ -1,6 +1,6 @@
 /**
  *  Aeotec Home Energy Meter Gen2 (DSB28) - Dual Clamp
- *  Version 1.1.1 (2026-11-25)
+ *  Version 1.1.2 (2026-12-12)
  *
  *  Reports whole-meter power/energy plus each leg (clamp 1 / clamp 2) separately.
  *  Optional child devices per leg (Generic Component Energy Meter) for dashboards / RM.
@@ -189,8 +189,18 @@ void zwaveEvent(hubitat.zwave.commands.meterv3.MeterReport cmd, Integer ep = 0) 
                 if (logEnable) log.debug "discarding bogus energy ${val} kWh (ep ${ep})"
                 return
             }
+            if (ep == 0) {
+                state.wholeKwhAt = now()
+                if (state.wholeFb) {                    // meter's own whole-house value is back: rebaseline so the
+                    Map l = state.eLast ?: [:]          // clamp-sum period isn't counted twice
+                    l.ep0 = val
+                    state.eLast = l
+                    state.wholeFb = false
+                }
+            }
             emit(ep, "energy", val.setScale(3, BigDecimal.ROUND_HALF_UP), "kWh")
             trackEnergy(ep, val)
+            if (ep != 0) deriveWholeEnergy()
             break
         case 2: // W
             if (val < 0 || val > ((maxWatts ?: 30000) as BigDecimal)) {
@@ -198,6 +208,12 @@ void zwaveEvent(hubitat.zwave.commands.meterv3.MeterReport cmd, Integer ep = 0) 
                 return
             }
             emit(ep, "power", val.setScale(1, BigDecimal.ROUND_HALF_UP), "W")
+            if (ep == 0) {
+                state.wholeWAt = now()
+            } else if (!wholeFresh(state.wholeWAt as Long)) {   // whole-house watts went quiet: use clamp 1 + clamp 2
+                BigDecimal p1 = bd(device.currentValue("power1")), p2 = bd(device.currentValue("power2"))
+                if (p1 != null && p2 != null) emit(0, "power", (p1 + p2).setScale(1, BigDecimal.ROUND_HALF_UP), "W")
+            }
             break
         default:
             if (logEnable) log.debug "ignored meter scale ${cmd.scale} ep ${ep}: ${val}"
@@ -235,6 +251,24 @@ private String sfx(Integer ep) { ep ? "${ep}" : "" }
 private BigDecimal bd(v) { v == null ? null : new BigDecimal(v.toString()) }
 
 private BigDecimal r3(v) { bd(v).setScale(3, BigDecimal.ROUND_HALF_UP) }
+
+// The meter's whole-house report is "fresh" if one arrived within the last 20 minutes
+private boolean wholeFresh(Long at) { at != null && (now() - at) < 1200000L }
+
+// Fallback: if the meter stops sending whole-house kWh, whole-house Today/ThisMonth = clamp 1 + clamp 2
+private void deriveWholeEnergy() {
+    if (wholeFresh(state.wholeKwhAt as Long)) return
+    Map day = state.eDay ?: [:]
+    Map mon = state.eMonth ?: [:]
+    day.ep0 = (bd(day.ep1) ?: 0) + (bd(day.ep2) ?: 0)
+    mon.ep0 = (bd(mon.ep1) ?: 0) + (bd(mon.ep2) ?: 0)
+    state.eDay = day; state.eMonth = mon
+    state.wholeFb = true
+    sendEvent(name: "energyToday", value: r3(day.ep0), unit: "kWh")
+    sendEvent(name: "energyThisMonth", value: r3(mon.ep0), unit: "kWh")
+    BigDecimal e1 = bd(device.currentValue("energy1")), e2 = bd(device.currentValue("energy2"))
+    if (e1 != null && e2 != null) emit(0, "energy", (e1 + e2).setScale(3, BigDecimal.ROUND_HALF_UP), "kWh")
+}
 
 // Accumulates per-report deltas so meter counter resets and Gen2 garbage values don't wreck totals
 private void trackEnergy(Integer ep, BigDecimal val) {

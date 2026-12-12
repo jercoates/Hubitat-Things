@@ -54,6 +54,7 @@ Recommended: Device Info → **Event history size** ≈ 400 so a full year of da
 - Rollups count the change between readings, so meter resets don't corrupt totals. The day rolls at 00:00:05, the month on the 1st.
 
 ## Changelog
+- **1.1.2** (2026-12-12): if the meter stops sending its own whole-house readings (seen on real hardware), whole-house power, energy, Today and This Month are calculated from clamp 1 + clamp 2. The meter's own values are used again as soon as they return.
 - **1.1.1** (2026-11-25): negative kWh readings are ignored, so they can no longer inflate totals. Day/month rollover now checks the date on every report, so a missed midnight job (hub down) no longer merges two days or months.
 - **1.1.0** (2026-11-22): daily/monthly kWh rollups, Reset Energy clears rollups, `updated()` clears stale scheduled jobs.
 - **1.0.0** (2026-11-22): initial version with per-leg W/kWh, configurable report groups, spike filter and optional child devices.
