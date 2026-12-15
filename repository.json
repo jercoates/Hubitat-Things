@@ -9,6 +9,12 @@
       "description": "Local MQTT presence/zone sensors and local UDP IR remote control for LinknLink eMotion Ultra and Pro."
     },
     {
+      "name": "LinknLink Remote Import (UNTESTED)",
+      "category": "Integrations",
+      "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-linknlink-remotes.json",
+      "description": "UNTESTED on a real eRemote. Copies IR remotes you built in the LinknLink phone app into Hubitat. Use the eMotion package above if you have an Ultra or Pro."
+    },
+    {
       "name": "Aeotec HEM Gen2 Dual Clamp",
       "category": "Utility",
       "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-aeotec.json",
