@@ -5,7 +5,7 @@ Hubitat Elevation drivers and apps by Jeremy Coates (namespace `jercoates`).
 | What | Files | Status |
 |---|---|---|
 | [Aeotec HEM Gen2 Dual Clamp](#aeotec-hem-gen2-dual-clamp) | `drivers/aeotec-hem-gen2-dual.groovy` | Per-leg readings verified on hardware; rollups (1.1.0) not yet run |
-| [LinknLink eMotion Ultra / Pro + IR remotes](#linknlink-emotion-ultra--ir-remotes) | `apps/linknlink-device-service.groovy`, `drivers/linknlink-mqtt-listener.groovy`, `drivers/linknlink-emotion-ultra.groovy`, `drivers/linknlink-ir-remote.groovy` | Tested on real hardware (eMotion Ultra) on a production hub |
+| [LinknLink eMotion Ultra / Pro + IR remotes](#linknlink-emotion-ultra--ir-remotes) | `apps/linknlink-device-service.groovy`, `drivers/linknlink-mqtt-listener.groovy`, `drivers/linknlink-emotion-ultra.groovy`, `drivers/linknlink-ir-remote.groovy` | Tested on real hardware (eMotion Ultra) on a production hub; eMotion Pro untested |
 
 ## Installing code (any of these)
 
@@ -177,7 +177,7 @@ A standard command the remote has no code for logs a warning and does nothing.
 - Debug and raw-message logging turn themselves off after 30 minutes.
 
 ## Known limits
-- The eMotion Pro is the same sensor as the Ultra without the add-on cable that gives temperature and humidity, so it uses the same code path as the Ultra. The battery eMotion Air (Bluetooth/Zigbee) isn't covered.
+- The eMotion Pro is a different, simpler sensor than the Ultra, and this package hasn't been tested on a real Pro. Pro support is built from LinknLink's published specs and may be incomplete. The battery eMotion Air (Bluetooth/Zigbee) isn't covered.
 - RC5/RC6 codes always use toggle bit 0. A few devices ignore a repeated press because of it; teach that button from the real remote instead.
 - The Test page shows at most 6 code groups per brand.
 - Flipper-IRDB browsing uses GitHub's API, which allows 60 requests an hour without login. Browsing many brands quickly can hit that limit for an hour.

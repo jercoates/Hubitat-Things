@@ -3,10 +3,10 @@
   "gitHubUrl": "https://github.com/jercoates/Hubitat-Things",
   "packages": [
     {
-      "name": "LinknLink eMotion Ultra/Pro + IR Remotes",
+      "name": "LinknLink eMotion Ultra + IR Remotes",
       "category": "Integrations",
       "location": "https://raw.githubusercontent.com/jercoates/Hubitat-Things/main/packageManifest-linknlink.json",
-      "description": "Local MQTT presence/zone sensors and local UDP IR remote control for LinknLink eMotion Ultra and Pro."
+      "description": "Local MQTT presence/zone sensors and IR remote control for the LinknLink eMotion Ultra. eMotion Pro support is untested."
     },
     {
       "name": "LinknLink Remote Import (UNTESTED)",
