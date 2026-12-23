@@ -14,6 +14,7 @@
  *  - Switch on/off use discrete Power On/Off codes when the remote has them, otherwise Power toggle
  *    (then the switch state is a best guess).
  *
+ *  1.0.2 - 2026-12-23 - setLevel(n) presses button n, for dashboards that won't send push(n).
  *  1.0.1 - 2026-11-25 - Editing a remote keeps each button's number (push(n) and button tiles keep
  *          working); new buttons get the next free number. The switch only changes when the code was
  *          handed to the blaster, so a failed send can be retried.
@@ -22,7 +23,7 @@
 
 import groovy.json.JsonOutput
 
-def driverVersion() { "1.0.1" }
+def driverVersion() { "1.0.2" }
 
 metadata {
     definition(name: "LinknLink IR Remote", namespace: "jercoates", author: "Jeremy Coates") {
@@ -64,6 +65,8 @@ metadata {
         command "record"
         command "digit", [[name: "number*", type: "NUMBER", description: "0-9"]]
         command "pushButton", [[name: "name*", type: "STRING", description: "Button name (see the buttons attribute)"]]
+        // same as push(n), for dashboards that won't send push with a number (e.g. Skypane cards)
+        command "setLevel", [[name: "button*", type: "NUMBER", description: "Button number to press (see the buttonMap attribute)"]]
     }
     preferences {
         input name: "txtEnable", type: "bool", title: "Log button presses", defaultValue: true
@@ -169,6 +172,9 @@ def push(buttonNumber) {
     sendEvent(name: "pushed", value: buttonNumber as int, isStateChange: true)
     if (name == "on") on() else if (name == "off") off() else if (name == "power") power() else press(name)
 }
+
+// Not a level: presses button number n. duration is ignored (some callers add one).
+def setLevel(buttonNumber, duration = null) { push(buttonNumber) }
 
 // Hubitat's standard "input" name is taken by the settings DSL, so the button key "input" is sent
 // by inputSource(); pushButton("input") also works.
