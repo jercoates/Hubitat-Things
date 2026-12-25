@@ -14,6 +14,8 @@
  *  - Switch on/off use discrete Power On/Off codes when the remote has them, otherwise Power toggle
  *    (then the switch state is a best guess).
  *
+ *  1.1.0 - 2026-12-24 - setHue(code) presses a button by a fixed code that means the same thing on
+ *          every remote, so one dashboard card works with any remote.
  *  1.0.2 - 2026-12-23 - setLevel(n) presses button n, for dashboards that won't send push(n).
  *  1.0.1 - 2026-11-25 - Editing a remote keeps each button's number (push(n) and button tiles keep
  *          working); new buttons get the next free number. The switch only changes when the code was
@@ -22,8 +24,25 @@
  */
 
 import groovy.json.JsonOutput
+import groovy.transform.Field
 
-def driverVersion() { "1.0.2" }
+def driverVersion() { "1.1.0" }
+
+// Fixed codes for setHue(code): [button name, other names it may have]. A card built on these works
+// with any remote. The code is the position in this list (1 = power), so only ever add to the END.
+@Field static final List UNIVERSAL = [
+    ["power"], ["on", "powerOn"], ["off", "powerOff"],
+    ["volumeUp", "vol+", "volUp"], ["volumeDown", "vol-", "volDown"], ["mute"],
+    ["channelUp", "ch+", "chUp"], ["channelDown", "ch-", "chDown"],
+    ["up"], ["down"], ["left"], ["right"], ["ok", "enter", "select"],
+    ["back", "return"], ["exit"], ["home"], ["menu"], ["info"], ["guide"],
+    ["input", "source", "tv_av", "tv/av"],
+    ["play"], ["pause"], ["stop"],
+    ["fastForward", "forward"], ["rewind", "fast_backward", "fastBackward"],
+    ["next"], ["previous", "prev"], ["record", "rec"],
+    ["digit0", "0"], ["digit1", "1"], ["digit2", "2"], ["digit3", "3"], ["digit4", "4"],
+    ["digit5", "5"], ["digit6", "6"], ["digit7", "7"], ["digit8", "8"], ["digit9", "9"]
+]
 
 metadata {
     definition(name: "LinknLink IR Remote", namespace: "jercoates", author: "Jeremy Coates") {
@@ -67,6 +86,8 @@ metadata {
         command "pushButton", [[name: "name*", type: "STRING", description: "Button name (see the buttons attribute)"]]
         // same as push(n), for dashboards that won't send push with a number (e.g. Skypane cards)
         command "setLevel", [[name: "button*", type: "NUMBER", description: "Button number to press (see the buttonMap attribute)"]]
+        // fixed codes, the same on every remote (not a color) - used by the universal card
+        command "setHue", [[name: "code*", type: "NUMBER", description: "Universal button code, e.g. 4 = volume up"]]
     }
     preferences {
         input name: "txtEnable", type: "bool", title: "Log button presses", defaultValue: true
@@ -176,10 +197,30 @@ def push(buttonNumber) {
 // Not a level: presses button number n. duration is ignored (some callers add one).
 def setLevel(buttonNumber, duration = null) { push(buttonNumber) }
 
+// Not a color: presses the button that universal code n stands for, whatever this remote calls it.
+def setHue(code) {
+    int i = (code as int) - 1
+    if (i < 0 || i >= UNIVERSAL.size()) { log.warn "${device.displayName}: there is no universal code ${code}"; return }
+    List names = UNIVERSAL[i]
+    String key = null
+    names.find { wanted ->
+        key = state.buttons?.keySet()?.find { simple(it) == simple(wanted) }
+        key != null
+    }
+    // the standard name goes through the normal command, which also covers e.g. "power" on an on/off only remote
+    if (names[0] == "power") power()
+    else if (names[0] == "on") { if (key && key != "on") press(key) else on() }
+    else if (names[0] == "off") { if (key && key != "off") press(key) else off() }
+    else if (key) press(key)
+    else warnMissing(names[0])
+}
+
 // Hubitat's standard "input" name is taken by the settings DSL, so the button key "input" is sent
 // by inputSource(); pushButton("input") also works.
 
 /* ================================ Helpers ================================ */
+
+private String simple(name) { name.toString().toLowerCase().replace(" ", "").replace("_", "") }
 
 private boolean has(String name) { state.buttons?.containsKey(name) }
 

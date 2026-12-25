@@ -79,9 +79,12 @@ class Remote:
     def __init__(self, numbers):
         self.n = numbers
 
-    def btn(self, key, face, cls="rnd", label=None):
+    def command(self, key):
         number = self.n[key]   # fails loudly if the remote has no such button
-        cmd = key if key in DIRECT else "setLevel:%d" % number
+        return key if key in DIRECT else "setLevel:%d" % number
+
+    def btn(self, key, face, cls="rnd", label=None):
+        cmd = self.command(key)
         return '<button type="button" class="%s" title="%s" data-cmd="dev:%s">%s</button>' % (
             cls, label or key, cmd, face)
 
@@ -125,6 +128,19 @@ LG = Remote(numbered(
     "digit0 digit1 digit2 digit3 digit4 digit5 digit6 digit7 digit8 digit9"))
 
 
+class Universal(Remote):
+    """Sends the driver's fixed codes (setHue), so it works with any remote."""
+    def command(self, key):
+        return "setHue:%d" % self.n[key]
+
+
+# must match the order of UNIVERSAL in linknlink-ir-remote.groovy
+ANY = Universal(numbered(
+    "power on off volumeUp volumeDown mute channelUp channelDown up down left right ok back exit home menu info "
+    "guide input play pause stop fastForward rewind next previous record "
+    "digit0 digit1 digit2 digit3 digit4 digit5 digit6 digit7 digit8 digit9"))
+
+
 def tv_card():
     r = TV
     return col(
@@ -149,8 +165,7 @@ def amp_card():
     )
 
 
-def lg_card():
-    r = LG
+def lg_card(r=LG):
     main = col(
         row(r.btn("power", ICON["power"], "rnd pow"), r.btn("input", "Input", "pill"), r.btn("info", "Info", "pill")),
         r.pad(),
@@ -173,8 +188,10 @@ CARDS = [
     ("remote-tv", "TV remote", "A remote for the imported TV.", tv_card(), (3, 8), (330, 720)),
     ("remote-amplifier", "Amplifier remote", "A remote for the imported amplifier.", amp_card(), (3, 8), (330, 720)),
     ("remote-lg-tv", "LG TV remote", "A remote for the LG TV, with a number pad.", lg_card(), (6, 8), (660, 720)),
+    ("remote-universal-tv", "Universal TV remote", "Works with any LinknLink IR Remote (driver 1.1.0+).",
+     lg_card(ANY), (6, 8), (660, 720)),
 ]
-NAMES = {"remote-tv": "TV", "remote-amplifier": "Amplifier", "remote-lg-tv": "Main LG TVs"}
+NAMES = {"remote-tv": "TV", "remote-amplifier": "Amplifier", "remote-lg-tv": "Main LG TVs", "remote-universal-tv": "Any remote"}
 
 def used_commands(markup):
     return sorted(set(re.findall(r'data-cmd="dev:([A-Za-z]+)', markup)))
@@ -184,7 +201,7 @@ frames = []
 for card_id, name, about, body, size, px in CARDS:
     markup = '<div class="wrap"><div class="head">{{dev.name}}</div><div class="body">' + body + "</div></div>"
     out = {
-        "id": card_id, "name": name, "version": "1.0.2", "author": "jercoates",
+        "id": card_id, "name": name, "version": "1.0.1" if card_id == "remote-universal-tv" else "1.0.2", "author": "jercoates",
         "description": about, "tier": "template", "size": {"w": size[0], "h": size[1]},
         "slots": [{"key": "dev", "label": "Remote", "attributes": ["switch"], "commands": used_commands(markup)}],
         "settings": [], "html": markup, "css": CSS, "js": "",
